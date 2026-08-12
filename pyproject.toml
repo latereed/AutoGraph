@@ -1,0 +1,25 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "autograf"
+version = "0.1.0"
+description = "Evidence-grounded paper and repository scientific figure workbench"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+  "fastapi>=0.115,<1",
+  "openai>=2.0,<3",
+  "pydantic>=2.9,<3",
+  "pypdf>=5,<7",
+  "python-multipart>=0.0.20,<1",
+  "uvicorn[standard]>=0.34,<1",
+]
+
+[project.scripts]
+autograf-api = "autograf.api.server:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["autograf"]
+

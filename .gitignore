@@ -1,0 +1,13 @@
+.env
+.venv/
+.autograf-data/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+apps/web/.env.local
+apps/web/.next/
+apps/web/node_modules/
+npm-debug.log*
+
