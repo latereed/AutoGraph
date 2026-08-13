@@ -30,7 +30,7 @@ class ManualEditRequest(ApiModel):
 
 
 class HtmlManualEditRequest(ApiModel):
-    html: str = Field(min_length=200, max_length=150_000)
+    html: str = Field(min_length=200, max_length=2_000_000)
     instruction: str | None = Field(default=None, max_length=400)
 
 

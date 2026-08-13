@@ -258,6 +258,13 @@ class Database:
             (figure_id, version, format_name),
         )
 
+    def list_artifacts(self, figure_id: str, version: int) -> list[dict[str, Any]]:
+        return self._all(
+            """SELECT * FROM artifacts
+               WHERE figure_id = ? AND version = ? ORDER BY format""",
+            (figure_id, version),
+        )
+
     def _insert_version(
         self, connection: sqlite3.Connection, figure_id: str, version: int,
         document: FigureDocument, source: str, validation: ValidationReport,

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import shutil
 from pathlib import Path
 from typing import Callable
 
@@ -184,7 +185,12 @@ class AutoGraphService:
         output = self.storage_root / "projects" / figure["project_id"] / "manual-html-edits" / (
             f"v{figure['current_version'] + 1}"
         )
-        artifacts = self._write_figure_artifacts(document, output, html_override=html)
+        artifacts = self._copy_version_artifacts(
+            figure_id, figure["current_version"], output, exclude={"html"},
+        )
+        html_path = output / "figure.html"
+        html_path.write_text(html, encoding="utf-8")
+        artifacts["html"] = (str(html_path.resolve()), "text/html")
         self._project_workspace(figure["project_id"]).publish_final_artifacts(artifacts)
         return self.database.append_version(
             figure_id, document, "manual_html_edit", validate_scientific_structure(document),
@@ -201,7 +207,9 @@ class AutoGraphService:
         output = self.storage_root / "projects" / figure["project_id"] / "restores" / (
             f"{figure_id}-from-v{version_number}-{figure['current_version'] + 1}"
         )
-        artifacts = self._write_figure_artifacts(document, output)
+        artifacts = self._copy_version_artifacts(figure_id, version_number, output)
+        if not artifacts:
+            artifacts = self._write_figure_artifacts(document, output)
         self._project_workspace(figure["project_id"]).publish_final_artifacts(artifacts)
         return self.database.append_version(
             figure_id, document, "rollback", validation, artifacts,
@@ -218,6 +226,26 @@ class AutoGraphService:
         if project is None:
             raise KeyError(project_id)
         return ProjectWorkspace(self.storage_root, project_id, project["name"])
+
+    def _copy_version_artifacts(
+        self, figure_id: str, version: int, output: Path,
+        exclude: set[str] | None = None,
+    ) -> dict[str, tuple[str, str]]:
+        """Create an immutable version by copying its real artifact files."""
+        output.mkdir(parents=True, exist_ok=True)
+        excluded = exclude or set()
+        copied: dict[str, tuple[str, str]] = {}
+        for artifact in self.database.list_artifacts(figure_id, version):
+            format_name = artifact["format"]
+            if format_name in excluded:
+                continue
+            source = Path(artifact["path"])
+            if not source.is_file():
+                continue
+            target = output / source.name
+            shutil.copy2(source, target)
+            copied[format_name] = (str(target.resolve()), artifact["mime_type"])
+        return copied
 
     @staticmethod
     def _generation_artifacts(result) -> dict[str, tuple[str, str]]:

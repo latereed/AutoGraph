@@ -3,10 +3,11 @@
 import {
   AlertCircle, AlertTriangle, ArrowLeft, BrainCircuit, CheckCircle2, ChevronDown, Code2, Download,
   FileArchive, FileJson, FileText, GitBranch, History, Image, LoaderCircle, Maximize2,
-  Minus, Palette, PanelsTopLeft, Plus, PlusCircle, RefreshCw, RotateCcw, Save, Send, Trash2, Upload, Waypoints,
+  Minus, Palette, PanelsTopLeft, Plus, RefreshCw, RotateCcw, Save, Send, Trash2, Upload, Waypoints,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
+import { HtmlVisualEditor, type HtmlEditorHandle } from "@/components/html-visual-editor";
 import { api, waitForJob } from "@/lib/api";
 import type {
   Evidence, Figure, FigureDocument, FigureNode, FigureSummary, Job,
@@ -60,9 +61,7 @@ export function Workbench() {
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
   const [connectingFrom, setConnectingFrom] = useState<string | null>(null);
   const [editableHtml, setEditableHtml] = useState("");
-  const [htmlEditHistory, setHtmlEditHistory] = useState<string[]>([]);
-  const [htmlSelectedId, setHtmlSelectedId] = useState<string | null>(null);
-  const htmlFrameRef = useRef<HTMLIFrameElement>(null);
+  const [htmlEditor, setHtmlEditor] = useState<HtmlEditorHandle | null>(null);
 
   const selectedProject = projects.find((item) => item.id === projectId) ?? null;
   const currentVersion = figure?.current_version ?? null;
@@ -83,8 +82,7 @@ export function Workbench() {
     });
   }, [displayDocument, htmlPreview]);
   const hasKnowledgeMaps = Boolean(displayDocument?.metadata.repository_map);
-  const canDirectEditHtml = htmlPreview.includes("data-component-id");
-  const htmlEditMode = editMode && canDirectEditHtml;
+  const htmlEditMode = editMode;
 
   const loadProjects = useCallback(async () => {
     const items = await api.listProjects();
@@ -263,27 +261,17 @@ export function Workbench() {
 
   function beginEdit() {
     if (!figure || displayVersion !== figure.current_version || !displayDocument) return;
-    if (canDirectEditHtml) {
-      setEditableHtml(htmlPreview);
-      setHtmlEditHistory([]);
-      setHtmlSelectedId(null);
-      setEditMode(true);
+    if (!htmlPreview) {
+      setError("The final HTML artifact is unavailable, so visual editing cannot start");
       return;
     }
-    const next = structuredClone(displayDocument);
-    next.nodes.forEach((node, index) => { node.position ??= { x: 60 + (index % 4) * 250, y: 70 + Math.floor(index / 4) * 130 }; node.size ??= { width: 180, height: 72 }; });
-    setDraftDocument(next);
-    setEditHistory([]);
+    setEditableHtml(htmlPreview);
     setEditMode(true);
   }
 
   function undoEdit() {
     if (htmlEditMode) {
-      const previous = htmlEditHistory.at(-1);
-      if (!previous) return;
-      setEditableHtml(previous);
-      setHtmlEditHistory((items) => items.slice(0, -1));
-      setHtmlSelectedId(null);
+      htmlEditor?.undo();
       return;
     }
     const previous = editHistory.at(-1);
@@ -326,101 +314,15 @@ export function Workbench() {
   }
 
   async function saveEdit() {
-    if (!figure || (!htmlEditMode && !draftDocument)) return;
+    if (!figure) return;
     setBusy(true); setError("");
     try {
-      if (htmlEditMode) {
-        const current = htmlFrameRef.current?.contentDocument;
-        if (!current) throw new Error("The editable HTML canvas is not ready");
-        await api.manualHtmlEdit(figure.id, snapshotEditorHtml(current), "Direct visual HTML edit");
-      } else if (draftDocument) {
-        await api.manualEdit(figure.id, draftDocument, "Manual canvas edit");
-      }
-      setEditMode(false); setEditHistory([]); setHtmlEditHistory([]); await selectFigure(figure.id);
+      if (!htmlEditor) throw new Error("The visual HTML editor is not ready");
+      await api.manualHtmlEdit(
+        figure.id, htmlEditor.getDocument(), "Independent visual HTML edit",
+      );
+      setEditMode(false); setEditHistory([]); setHtmlEditor(null); await selectFigure(figure.id);
     } catch (reason) { setError(message(reason)); } finally { setBusy(false); }
-  }
-
-  function setupHtmlEditor(frame: HTMLIFrameElement) {
-    const doc = frame.contentDocument;
-    if (!doc?.body || doc.querySelector("style[data-autograf-editor]")) return;
-    const editorStyle = doc.createElement("style");
-    editorStyle.dataset.autografEditor = "true";
-    editorStyle.textContent = `
-      [data-component-id]{cursor:move}
-      [data-autograf-selected="true"]{outline:3px solid #0f6fec!important;outline-offset:3px;resize:both;overflow:auto}
-      [contenteditable="true"]{cursor:text;outline:2px solid #f59e0b!important}
-    `;
-    doc.head.appendChild(editorStyle);
-    const clearSelection = () => doc.querySelectorAll("[data-autograf-selected]").forEach((item) => item.removeAttribute("data-autograf-selected"));
-    const select = (element: HTMLElement | null) => {
-      clearSelection();
-      if (!element) { setHtmlSelectedId(null); return; }
-      element.dataset.autografSelected = "true";
-      setHtmlSelectedId(element.dataset.componentId ?? null);
-    };
-    doc.addEventListener("pointerdown", (event) => {
-      const element = (event.target as Element | null)?.closest?.<HTMLElement>("[data-component-id]") ?? null;
-      select(element);
-      if (!element || event.button !== 0) return;
-      const bounds = element.getBoundingClientRect();
-      if (bounds.right - event.clientX < 18 && bounds.bottom - event.clientY < 18) return;
-      const before = snapshotEditorHtml(doc);
-      const startX = event.clientX, startY = event.clientY;
-      const baseX = Number(element.dataset.autografX ?? 0);
-      const baseY = Number(element.dataset.autografY ?? 0);
-      const move = (moveEvent: PointerEvent) => {
-        const x = baseX + moveEvent.clientX - startX;
-        const y = baseY + moveEvent.clientY - startY;
-        element.dataset.autografX = String(x);
-        element.dataset.autografY = String(y);
-        element.style.translate = `${x}px ${y}px`;
-      };
-      const up = () => {
-        doc.removeEventListener("pointermove", move);
-        doc.removeEventListener("pointerup", up);
-        if (element.dataset.autografX !== String(baseX) || element.dataset.autografY !== String(baseY)) {
-          setHtmlEditHistory((items) => [...items.slice(-19), before]);
-        }
-      };
-      doc.addEventListener("pointermove", move);
-      doc.addEventListener("pointerup", up);
-      event.preventDefault();
-    });
-    doc.addEventListener("dblclick", (event) => {
-      const element = (event.target as Element | null)?.closest?.<HTMLElement>("[data-component-id]");
-      if (!element) return;
-      setHtmlEditHistory((items) => [...items.slice(-19), snapshotEditorHtml(doc)]);
-      element.contentEditable = "true";
-      element.focus();
-      element.addEventListener("blur", () => element.removeAttribute("contenteditable"), { once: true });
-      event.preventDefault();
-    });
-  }
-
-  function addHtmlElement() {
-    const doc = htmlFrameRef.current?.contentDocument;
-    if (!doc) return;
-    setHtmlEditHistory((items) => [...items.slice(-19), snapshotEditorHtml(doc)]);
-    const host = doc.querySelector<HTMLElement>("main.figure, main, .figure") ?? doc.body;
-    const element = doc.createElement("div");
-    element.dataset.componentId = `manual-${Date.now()}`;
-    element.textContent = "New component";
-    element.style.cssText = "position:absolute;left:80px;top:80px;min-width:140px;min-height:56px;padding:14px;background:#fff;border:1px solid #64748b;display:grid;place-items:center;z-index:20";
-    host.appendChild(element);
-    element.dataset.autografSelected = "true";
-    setHtmlSelectedId(element.dataset.componentId);
-  }
-
-  function removeHtmlElement() {
-    const doc = htmlFrameRef.current?.contentDocument;
-    if (!doc || !htmlSelectedId) return;
-    const element = Array.from(doc.querySelectorAll<HTMLElement>("[data-component-id]")).find(
-      (item) => item.dataset.componentId === htmlSelectedId,
-    );
-    if (!element) return;
-    setHtmlEditHistory((items) => [...items.slice(-19), snapshotEditorHtml(doc)]);
-    element.remove();
-    setHtmlSelectedId(null);
   }
 
   function dragNode(event: React.PointerEvent<HTMLDivElement>, nodeId: string) {
@@ -545,34 +447,25 @@ export function Workbench() {
               {job?.kind === "generate" && job.status === "failed" ? <span className="stale-badge">Previous result</span> : null}
             </div>
             <div className="zoom-controls">
-              {!editMode ? <button className="secondary-button edit-button" onClick={beginEdit} disabled={!figure || displayVersion !== currentVersion}><PanelsTopLeft />Edit</button> : <>
-                <button className="icon-button" onClick={htmlEditMode ? addHtmlElement : addNode} title="Add component" aria-label="Add component"><PlusCircle /></button>
+              {!editMode ? <button className="secondary-button edit-button" onClick={beginEdit} disabled={!figure || !htmlPreview || displayVersion !== currentVersion}><PanelsTopLeft />Edit HTML</button> : <>
+                {!htmlEditMode && <button className="icon-button" onClick={addNode} title="Add component" aria-label="Add component"><Plus /></button>}
                 {!htmlEditMode && <button className={`icon-button ${connectingFrom ? "active" : ""}`} onClick={() => setConnectingFrom(selectedNodeId)} disabled={!selectedNodeId} title="Connect selected node" aria-label="Connect selected node"><Waypoints /></button>}
-                <button className="icon-button" onClick={htmlEditMode ? removeHtmlElement : () => selectedEdgeId ? removeSelectedEdge() : selectedNodeId && removeNode(selectedNodeId)} disabled={htmlEditMode ? !htmlSelectedId : !selectedNodeId && !selectedEdgeId} title="Delete selection" aria-label="Delete selection"><Trash2 /></button>
-                <button className="icon-button" onClick={undoEdit} disabled={htmlEditMode ? !htmlEditHistory.length : !editHistory.length} title="Undo" aria-label="Undo"><RotateCcw /></button>
-                <button className="secondary-button edit-button" onClick={() => { setEditMode(false); setConnectingFrom(null); setHtmlSelectedId(null); }}><Minus />Cancel</button>
+                <button className="icon-button" onClick={htmlEditMode ? () => htmlEditor?.removeSelected() : () => selectedEdgeId ? removeSelectedEdge() : selectedNodeId && removeNode(selectedNodeId)} disabled={htmlEditMode ? !htmlEditor : !selectedNodeId && !selectedEdgeId} title="Delete selection" aria-label="Delete selection"><Trash2 /></button>
+                <button className="icon-button" onClick={undoEdit} disabled={htmlEditMode ? !htmlEditor : !editHistory.length} title="Undo" aria-label="Undo"><RotateCcw /></button>
+                <button className="secondary-button edit-button" onClick={() => { setEditMode(false); setConnectingFrom(null); setHtmlEditor(null); }}><Minus />Cancel</button>
                 <button className="secondary-button edit-button save-edit" onClick={saveEdit} disabled={busy}><Save />Save</button>
               </>}
-              <button className="icon-button" onClick={() => setZoom((value) => Math.max(0.35, value - 0.1))} aria-label="Zoom out" title="Zoom out"><Minus /></button>
-              <span>{Math.round(zoom * 100)}%</span>
-              <button className="icon-button" onClick={() => setZoom((value) => Math.min(1.5, value + 0.1))} aria-label="Zoom in" title="Zoom in"><Plus /></button>
-              <button className="icon-button" onClick={() => setZoom(0.72)} aria-label="Fit canvas" title="Fit canvas"><Maximize2 /></button>
+              {!htmlEditMode && <><button className="icon-button" onClick={() => setZoom((value) => Math.max(0.35, value - 0.1))} aria-label="Zoom out" title="Zoom out"><Minus /></button>
+                <span>{Math.round(zoom * 100)}%</span>
+                <button className="icon-button" onClick={() => setZoom((value) => Math.min(1.5, value + 0.1))} aria-label="Zoom in" title="Zoom in"><Plus /></button>
+                <button className="icon-button" onClick={() => setZoom(0.72)} aria-label="Fit canvas" title="Fit canvas"><Maximize2 /></button></>}
             </div>
           </div>
-          <div className="canvas-viewport">
+          <div className={`canvas-viewport ${htmlEditMode ? "html-editor-viewport" : ""}`}>
             {htmlEditMode ? (
-              <div className="html-stage html-edit-stage" style={{ transform: `scale(${zoom})` }}>
-                <iframe
-                  ref={htmlFrameRef}
-                  title={`${displayDocument?.title ?? "HTML figure"} editor`}
-                  srcDoc={editableHtml}
-                  sandbox="allow-same-origin"
-                  style={{ width: `${htmlCanvasSize.width}px`, height: `${htmlCanvasSize.height}px` }}
-                  onLoad={(event) => setupHtmlEditor(event.currentTarget)}
-                />
+              <div className="html-editor-shell">
+                <HtmlVisualEditor source={editableHtml} onReady={setHtmlEditor} />
               </div>
-            ) : editMode && draftDocument ? (
-              <EditableCanvas document={draftDocument} zoom={zoom} selectedNodeId={selectedNodeId} selectedEdgeId={selectedEdgeId} draggingNode={draggingNode} connectingFrom={connectingFrom} onNode={selectEditableNode} onEdge={(id) => { setSelectedEdgeId(id); setSelectedNodeId(null); }} onDrag={dragNode} />
             ) : htmlPreview ? (
               <div className="html-stage" style={{ transform: `scale(${zoom})` }}>
                 <iframe
@@ -606,7 +499,7 @@ export function Workbench() {
               </div>
             )}
           </div>
-          {figure && <div className="refine-bar">
+          {figure && !editMode && <div className="refine-bar">
             <textarea value={instruction} onInput={(event) => setInstruction(event.currentTarget.value)} placeholder="Describe a precise figure change..." rows={2} />
             <div className="refine-options">
               <label>Model<select value={model} onChange={(event) => setModel(event.target.value)}><option value="">Server default</option><option value="gpt-5.6-luna">Luna</option><option value="gpt-5.6-terra">Terra</option><option value="gpt-5.6-sol">Sol</option></select><ChevronDown /></label>
@@ -618,11 +511,11 @@ export function Workbench() {
         </main>
 
         <Inspector
-          document={editMode ? draftDocument : displayDocument} versions={versions} viewedVersion={displayVersion}
+          document={displayDocument} versions={versions} viewedVersion={displayVersion}
           currentVersion={currentVersion} selectedNodeId={selectedNodeId}
           tab={inspectorTab} versionDocs={versionDocs} busy={busy}
           onTab={setInspectorTab} onNode={setSelectedNodeId}
-          onVersion={selectVersion} onRestore={restoreVersion} editMode={editMode}
+          onVersion={selectVersion} onRestore={restoreVersion} editMode={false}
           onChangeNode={(nodeId, field, value) => updateDraft((next) => { const node = next.nodes.find((item) => item.id === nodeId); if (!node) return; if (field === "label" || field === "role") node[field] = value; else if (field === "width" || field === "height") node.size = { width: node.size?.width ?? 180, height: node.size?.height ?? 72, [field]: Number(value) }; else node.metadata.style_fill = value; })}
         />
       </div>
@@ -761,16 +654,3 @@ function formatDate(value: string) {
 }
 
 function message(reason: unknown) { return reason instanceof Error ? reason.message : "Unexpected error"; }
-
-function snapshotEditorHtml(document: Document) {
-  const root = document.documentElement.cloneNode(true) as HTMLElement;
-  root.querySelectorAll("style[data-autograf-editor]").forEach((item) => item.remove());
-  root.querySelectorAll('script[type="application/json"]').forEach((item) => item.remove());
-  root.querySelectorAll("[data-autograf-selected]").forEach((item) => item.removeAttribute("data-autograf-selected"));
-  root.querySelectorAll("[contenteditable]").forEach((item) => item.removeAttribute("contenteditable"));
-  root.querySelectorAll("[data-autograf-x]").forEach((item) => {
-    item.removeAttribute("data-autograf-x");
-    item.removeAttribute("data-autograf-y");
-  });
-  return `<!doctype html>\n${root.outerHTML}`;
-}

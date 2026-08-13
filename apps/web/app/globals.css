@@ -103,6 +103,13 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .svg-stage [id^="node-"]:hover rect { filter: brightness(.97); stroke-width: 3; }
 .html-stage { width: max-content; transform-origin: top left; transition: transform 160ms ease; }
 .html-stage iframe { display: block; border: 0; background: #fff; box-shadow: 0 2px 14px rgba(26, 42, 48, .12); }
+.canvas-viewport.html-editor-viewport { padding: 0; overflow: hidden; background: #dfe4e6; }
+.html-editor-shell { width: 100%; height: 100%; min-height: 520px; }
+.html-visual-editor { width: 100%; height: 100%; display: grid; grid-template-rows: 32px minmax(0,1fr); background: #dfe4e6; }
+.html-visual-editor iframe { width: 100%; height: 100%; border: 0; background: #fff; }
+.visual-editor-status { min-width: 0; padding: 0 10px; display: flex; align-items: center; justify-content: space-between; gap: 12px; border-bottom: 1px solid #314047; background: #202b30; color: #d7e0e3; font-size: 10px; }
+.visual-editor-status span:first-child { color: #7bd4cc; font-weight: 700; }
+.visual-editor-status span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .edit-button { width: auto; min-height: 30px; padding: 0 9px; font-size: 11px; }
 .save-edit { border-color: #087e78; background: #087e78; color: #fff; }
 .icon-button.active { border-color: var(--teal); background: var(--teal-soft); color: #086b65; }
